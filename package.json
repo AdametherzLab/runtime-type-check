@@ -1,6 +1,6 @@
 {
   "name": "@adametherzlab/runtime-type-check",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Generates lightweight runtime validators directly from your TypeScript interfaces with zero dependencies and no build step",
   "type": "module",
   "main": "./dist/index.js",

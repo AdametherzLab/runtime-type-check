@@ -1,4 +1,4 @@
-// REMOVED external import: import * as ts from 'typescript';
+import * as ts from 'typescript';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ExtractedType, InterfaceType, TypeField, TypeAlias, EnumType, EnumMember } from './types.js';
@@ -145,16 +145,9 @@ function extractEnumMember(node: ts.EnumMember): EnumMember {
     } else if (ts.isNumericLiteral(node.initializer)) {
       value = Number.parseFloat(node.initializer.text);
     } else {
-      // For computed enum members or other literals, we'll just use their text representation.
-      // This might not be perfectly accurate for complex expressions but covers common cases.
       value = node.initializer.getText();
     }
   } else {
-    // If no initializer, it's an auto-incremented numeric enum.
-    // We can't determine the exact value without a full type checker,
-    // so we'll represent it as its name for now, or a placeholder.
-    // For validator generation, the name is usually sufficient for string-based enums,
-    // and for numeric enums, the validator will check against the runtime value.
     value = node.name.getText();
   }
 
@@ -171,7 +164,7 @@ function extractEnumMember(node: ts.EnumMember): EnumMember {
  */
 function isNodeExported(node: ts.Node): boolean {
   return (
-    (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) !== 0 ||
+    (ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Export) !== 0 ||
     (!!node.parent && ts.isSourceFile(node.parent) && node.parent.isDeclarationFile)
   );
 }

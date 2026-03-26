@@ -2,208 +2,126 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-blue)](https://www.typescriptlang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-# runtime-type-check 🔍
+# runtime-type-check
+
+Generate zero-dependency runtime validators from TypeScript interfaces, type aliases, and enums.
 
 ## Features
 
-- ✅ **Zero Dependencies** — Generated validators use plain TypeScript/JavaScript with no external libraries
-- ✅ **Interface-First** — Write standard TypeScript interfaces; validators are generated as build artifacts
-- ✅ **Tiny Bundles** — No runtime validation library overhead; tree-shakeable to ~0 bytes when unused
-- ✅ **CLI & Programmatic API** — Flexible integration into build pipelines, pre-commit hooks, or custom tooling
-- ✅ **Strict Type Safety** — Built with TypeScript strict mode; catches edge cases at generation time
+- **Zero Dependencies** — Generated validators use plain TypeScript/JavaScript with no external libraries
+- **Interface-First** — Write standard TypeScript interfaces; validators are generated as build artifacts
+- **Tiny Bundles** — No runtime validation library overhead; tree-shakeable to ~0 bytes when unused
+- **CLI & Programmatic API** — Flexible integration into build pipelines, pre-commit hooks, or custom tooling
+- **Strict Type Safety** — Built with TypeScript strict mode; catches edge cases at generation time
+- **Enum & Type Alias Support** — Extracts and validates enums (including const enums) and union type aliases
 
 ## Installation
 
-```bash
+bash
+# bun
+bun add @adametherzlab/runtime-type-check
+
 # npm
 npm install --save-dev @adametherzlab/runtime-type-check
 
-# Bun
-bun add --dev @adametherzlab/runtime-type-check
-```
 
-## Quick Start
+## Usage
 
-```typescript
-// src/models.ts
+### CLI
+
+bash
+# Generate validators from TypeScript source files
+bun run runtime-type-check --input src/types.ts --output ./generated
+
+# With JSDoc comments and strict null checks
+bun run runtime-type-check --input src/types.ts --output ./generated --include-jsdoc --strict-null-checks
+
+# Watch mode — regenerate on file changes
+bun run runtime-type-check --input src/types.ts --output ./generated --watch
+
+
+### Programmatic API
+
+
+import { extractFromFiles, generateValidators } from "@adametherzlab/runtime-type-check";
+import type { GeneratorOptions } from "@adametherzlab/runtime-type-check";
+
+// Extract types from source files
+const types = await extractFromFiles(["./src/models/user.ts"]);
+
+// Generate validator code
+const options: GeneratorOptions = {
+  outputDir: "./generated",
+  includeComments: true,
+  strictMode: true,
+};
+
+const validatorCode = generateValidators(types, options);
+console.log(validatorCode);
+
+
+### Using Generated Validators
+
+
+// Given this interface:
 export interface User {
   id: string;
   email: string;
-  age: number;
-  isAdmin?: boolean;
+  age?: number;
 }
-```
 
-Generate validators via CLI:
+// The generator produces:
+import { validateUser, isUser } from "./generated/validators";
 
-```bash
-npx runtime-type-check --input "./src/models.ts" --output "./generated"
-```
+const data = JSON.parse(apiResponse);
+const result = validateUser(data);
 
-```typescript
-import { validateUser } from './generated/validators.js';
-import type { User } from './models.js';
-
-const unknownData: unknown = fetchUserFromAPI();
-
-const result = validateUser(unknownData);
 if (result.success) {
-  const user: User = result.value; // Type-safe!
-  console.log(user.email);
+  // result.data is typed as User
+  console.log(result.data.email);
 } else {
-  console.error('Validation failed:', result.error);
+  // result.errors contains validation details
+  console.error(result.errors);
 }
-```
 
-## CLI Reference
+// Or use the type guard:
+if (isUser(data)) {
+  // data is narrowed to User
+  console.log(data.email);
+}
 
-```bash
-runtime-type-check [options]
-```
 
-### Flags
+## API Reference
 
-| Flag | Short | Description | Default |
-|------|-------|-------------|---------|
-| `--input` | `-i` | Glob pattern for TypeScript source files (required) | — |
-| `--output` | `-o` | Output directory for generated validators | `./validators` |
-| `--watch` | `-w` | Watch input files and regenerate on changes | `false` |
-| `--strict` | `-s` | Enable strict mode validation (no excess properties) | `false` |
-| `--comments` | `-c` | Include JSDoc comments in generated code | `true` |
-| `--help` | `-h` | Show help message | — |
+### `extractFromFiles(filePaths: string[]): Promise<ExtractedType[]>`
 
-### Examples
+Parse TypeScript source files and extract interfaces, type aliases, and enums.
 
-```bash
-# Generate from multiple files with strict validation
-npx runtime-type-check -i "src/**/*.ts" -o "./src/generated" --strict
+- Throws `TypeError` if `filePaths` is not an array
+- Throws `Error` if `filePaths` is empty
+- Throws `Error` if any file path does not exist
 
-# Watch mode for development
-npx runtime-type-check -i "src/types/*.ts" -o "./validators" -w
+### `generateValidators(types: ExtractedType[], options: GeneratorOptions): string`
 
-# Disable comments for minimal bundle size
-npx runtime-type-check -i "./api.ts" -o "./generated" --comments=false
-```
+Generate TypeScript validator source code from extracted type definitions.
 
-## Programmatic API
-
-### `extractFromFiles`
-
-Extracts type definitions (interfaces, type aliases, enums) from TypeScript source files.
-
-```typescript
-// REMOVED external import: import { extractFromFiles } from '@adametherzlab/runtime-type-check';
-import * as path from 'path';
-
-const types = await extractFromFiles([
-  path.join(__dirname, 'models.ts'),
-  path.join(__dirname, 'api.ts')
-]);
-// Returns: readonly ExtractedType[]
-```
-
-**Parameters:**
-- `filePaths` — Array of absolute or relative paths to TypeScript files
-
-**Returns:** `Promise<readonly ExtractedType[]>` — Array of parsed type definitions
-
-**Throws:** `TypeError` if filePaths is not an array or contains non-strings; `Error` if files cannot be read
-
-### `generateValidators`
-
-```typescript
-// REMOVED external import: import { generateValidators } from '@adametherzlab/runtime-type-check';
-
-const code = generateValidators(types, {
-  strictMode: true,
-  includeComments: true
-});
-// Returns: string (ready to write to file)
-```
-
-**Parameters:**
-- `types` — Array of `ExtractedType` from `extractFromFiles`
-- `options` — `GeneratorOptions` configuration object
-
-**Returns:** `string` — Complete TypeScript source code
-
-### `runCLI`
-
-```typescript
-// REMOVED external import: import { runCLI } from '@adametherzlab/runtime-type-check';
-
-await runCLI(['--input', './src/**/*.ts', '--output', './generated']);
-```
-
-**Parameters:**
-- `args` — Array of command-line argument strings
-
-**Returns:** `Promise<void>` — Resolves when complete (never resolves in watch mode until SIGINT)
-
-## Configuration
+- Throws `TypeError` if `types` is not an array
 
 ### `GeneratorOptions`
 
-| Property | Type | Description | Default |
-|----------|------|-------------|---------|
-| `outputDir` | `string` | Target directory for file output (CLI only) | `'./validators'` |
-| `includeComments` | `boolean` | Include JSDoc comments in generated validators | `true` |
-| `strictMode` | `boolean` | Reject objects with excess properties not in interface | `false` |
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `outputDir` | `string` | — | Output directory for generated files |
+| `includeComments` | `boolean` | `false` | Include JSDoc comments in output |
+| `strictMode` | `boolean` | `false` | Enable strict validation (e.g., NaN rejection) |
+| `fileExtension` | `string` | `".ts"` | File extension for generated files |
 
-## Build Pipeline Integration
+## Testing
 
-### package.json Scripts
+bash
+bun test
 
-```json
-{
-  "scripts": {
-    "generate:validators": "runtime-type-check --input 'src/types/**/*.ts' --output './src/generated'",
-    "prebuild": "npm run generate:validators",
-    "predev": "npm run generate:validators",
-    "build": "tsc",
-    "dev": "npm run generate:validators && bun run --watch src/index.ts"
-  }
-}
-```
-
-### Pre-commit Hooks
-
-Use with [Husky](https://typicode.github.io/husky/) to ensure validators are always up-to-date:
-
-```bash
-# .husky/pre-commit
-npm run generate:validators
-git add src/generated/
-```
-
-### Watch Mode for Development
-
-During active development, use watch mode to regenerate automatically:
-
-```bash
-runtime-type-check -i "src/types/*.ts" -o "./generated" --watch
-```
-
-## Comparison
-
-Why choose runtime-type-check over schema-first libraries?
-
-| Feature | runtime-type-check | Zod | io-ts | Yup |
-|---------|-------------------|-----|-------|-----|
-| **Dependencies** | Zero | 1+ | 2+ (fp-ts) | 1+ |
-| **Schema Definition** | TypeScript interfaces | Zod schemas | io-ts codecs | Yup schemas |
-| **Runtime Overhead** | None (generated code) | ~10KB+ | ~15KB+ | ~20KB+ |
-| **Bundle Size Impact** | ~0 bytes (tree-shaken) | Library included | Library included | Library included |
-| **Build Step** | Required (generation) | Optional | Optional | Optional |
-| **Type Safety** | Native TypeScript | Good | Excellent | Good |
-| **Learning Curve** | Low (just TypeScript) | Medium | High (FP concepts) | Low |
-
-**The Bottom Line:** If you want to write normal TypeScript interfaces and get runtime validation without bloating your bundle or learning a new schema DSL, this is your tool.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, testing instructions, and contribution guidelines.
 
 ## License
 
-MIT (c) [AdametherzLab](https://github.com/AdametherzLab)
+MIT
