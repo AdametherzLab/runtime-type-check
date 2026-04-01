@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 import { extractFromFiles, generateValidators } from "../src/index";
-import type { ExtractedType, GeneratorOptions, InterfaceType } from "../src/index";
+import type { ExtractedType, GeneratorOptions, InterfaceType, UtilityType } from "../src/index";
 
 describe("runtime-type-check public API", () => {
   it("extractFromFiles throws TypeError when filePaths is not an array", async () => {
@@ -158,5 +158,184 @@ describe("runtime-type-check public API", () => {
     expect(code).toContain("isNaN");
     expect(code).toContain("validateMeasurement");
     expect(code).toContain("Validates that value conforms to the Measurement interface");
+  });
+
+  it("extractFromFiles extracts utility types like Partial<T>", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rtc-utility-"));
+    const testFile = path.join(tempDir, "utility.ts");
+
+    fs.writeFileSync(testFile, `
+      export interface User {
+        id: number;
+        name: string;
+        email?: string;
+      }
+      
+      export type PartialUser = Partial<User>;
+    `);
+
+    try {
+      const types = await extractFromFiles([testFile]);
+      expect(types.length).toBe(2);
+      
+      const utilityType = types.find(t => t.name === "PartialUser");
+      expect(utilityType).toBeDefined();
+      expect(utilityType?.kind).toBe("utility");
+      
+      if (utilityType?.kind === "utility") {
+        expect(utilityType.utility).toBe("Partial");
+        expect(utilityType.typeArgs).toContain("User");
+      }
+    } finally {
+      fs.unlinkSync(testFile);
+      fs.rmdirSync(tempDir);
+    }
+  });
+
+  it("generateValidators produces correct validators for Partial<T>", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rtc-partial-"));
+    const testFile = path.join(tempDir, "partial.ts");
+
+    fs.writeFileSync(testFile, `
+      export interface Product {
+        id: number;
+        name: string;
+        price: number;
+      }
+      
+      export type PartialProduct = Partial<Product>;
+    `);
+
+    try {
+      const types = await extractFromFiles([testFile]);
+      const options: GeneratorOptions = {
+        outputDir: os.tmpdir(),
+        includeComments: false,
+        strictMode: false
+      };
+
+      const code = generateValidators(types, options);
+      expect(code).toContain("validatePartialProduct");
+      expect(code).toContain("isPartialProduct");
+      // Partial makes all fields optional, so no "Missing required property" checks should exist for PartialProduct
+      const partialProductSection = code.split("validatePartialProduct")[1]?.split("function")[0] || "";
+      expect(partialProductSection).not.toContain("Missing required property");
+    } finally {
+      fs.unlinkSync(testFile);
+      fs.rmdirSync(tempDir);
+    }
+  });
+
+  it("generateValidators produces correct validators for Pick<T, K> and Omit<T, K>", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rtc-pick-omit-"));
+    const testFile = path.join(tempDir, "pick-omit.ts");
+
+    fs.writeFileSync(testFile, `
+      export interface Employee {
+        id: number;
+        name: string;
+        salary: number;
+        department: string;
+      }
+      
+      export type EmployeePublic = Pick<Employee, "id" | "name">;
+      export type EmployeeSecure = Omit<Employee, "salary">;
+    `);
+
+    try {
+      const types = await extractFromFiles([testFile]);
+      const options: GeneratorOptions = {
+        outputDir: os.tmpdir(),
+        includeComments: false,
+        strictMode: false
+      };
+
+      const code = generateValidators(types, options);
+      
+      // Check Pick validation - should only validate id and name
+      expect(code).toContain("validateEmployeePublic");
+      const pickSection = code.split("validateEmployeePublic")[1]?.split("validateEmployeeSecure")[0] || "";
+      expect(pickSection).toContain("id");
+      expect(pickSection).toContain("name");
+      expect(pickSection).not.toContain("salary");
+      expect(pickSection).not.toContain("department");
+      
+      // Check Omit validation - should validate id, name, and department but not salary
+      expect(code).toContain("validateEmployeeSecure");
+      const omitSection = code.split("validateEmployeeSecure")[1]?.split("function")[0] || "";
+      expect(omitSection).toContain("id");
+      expect(omitSection).toContain("name");
+      expect(omitSection).toContain("department");
+      expect(omitSection).not.toContain("salary");
+    } finally {
+      fs.unlinkSync(testFile);
+      fs.rmdirSync(tempDir);
+    }
+  });
+
+  it("generateValidators produces correct validators for Record<K, V>", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rtc-record-"));
+    const testFile = path.join(tempDir, "record.ts");
+
+    fs.writeFileSync(testFile, `
+      export type StringNumberMap = Record<string, number>;
+    `);
+
+    try {
+      const types = await extractFromFiles([testFile]);
+      const options: GeneratorOptions = {
+        outputDir: os.tmpdir(),
+        includeComments: false,
+        strictMode: false
+      };
+
+      const code = generateValidators(types, options);
+      expect(code).toContain("validateStringNumberMap");
+      expect(code).toContain("isStringNumberMap");
+      // Record should iterate over object keys
+      expect(code).toContain("Object.keys");
+      expect(code).toContain("for");
+    } finally {
+      fs.unlinkSync(testFile);
+      fs.rmdirSync(tempDir);
+    }
+  });
+
+  it("generateValidators handles Readonly<T> and Required<T> correctly", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rtc-readonly-required-"));
+    const testFile = path.join(tempDir, "readonly-required.ts");
+
+    fs.writeFileSync(testFile, `
+      export interface MutableConfig {
+        readonly id: number;
+        name?: string;
+      }
+      
+      export type ImmutableConfig = Readonly<MutableConfig>;
+      export type StrictConfig = Required<MutableConfig>;
+    `);
+
+    try {
+      const types = await extractFromFiles([testFile]);
+      const options: GeneratorOptions = {
+        outputDir: os.tmpdir(),
+        includeComments: false,
+        strictMode: false
+      };
+
+      const code = generateValidators(types, options);
+      
+      // Readonly should generate validator (same as base)
+      expect(code).toContain("validateImmutableConfig");
+      
+      // Required should make optional fields required
+      expect(code).toContain("validateStrictConfig");
+      const requiredSection = code.split("validateStrictConfig")[1]?.split("function")[0] || "";
+      // The name field should be required in StrictConfig (no hasOwnProperty check for missing, but direct validation)
+      expect(requiredSection).toContain("name");
+    } finally {
+      fs.unlinkSync(testFile);
+      fs.rmdirSync(tempDir);
+    }
   });
 });

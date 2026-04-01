@@ -1,10 +1,10 @@
-import type { ExtractedType, InterfaceType, EnumType, TypeAlias, TypeField, GeneratorOptions } from "./types.js";
+import type { ExtractedType, InterfaceType, EnumType, TypeAlias, TypeField, GeneratorOptions, UtilityType } from "./types.js";
 import type { ValidationError, ValidationSuccess, ValidationFailure, ValidationResult } from "./types.js";
 
 /**
  * Generates TypeScript validator source code from extracted type definitions.
  * Emits zero-dependency validation functions with optional JSDoc comments.
- * @param types - Array of extracted interface, enum, and type alias definitions
+ * @param types - Array of extracted interface, enum, type alias, and utility type definitions
  * @param options - Configuration for output formatting and strictness
  * @returns Complete TypeScript source code ready to write to disk
  * @example
@@ -13,6 +13,12 @@ import type { ValidationError, ValidationSuccess, ValidationFailure, ValidationR
 export function generateValidators(types: readonly ExtractedType[], options: GeneratorOptions): string {
   const lines: string[] = [];
   const strict = options.strictMode ?? false;
+  
+  // Build type map for resolving utility types
+  const typeMap = new Map<string, ExtractedType>();
+  for (const t of types) {
+    typeMap.set(t.name, t);
+  }
 
   // Emit shared runtime type definitions
   lines.push(`export interface ValidationError {`);
@@ -38,6 +44,8 @@ export function generateValidators(types: readonly ExtractedType[], options: Gen
       emitEnum(lines, t, options);
     } else if (t.kind === "type-alias") {
       emitTypeAlias(lines, t, options);
+    } else if (t.kind === "utility") {
+      emitUtilityType(lines, t, options, strict, typeMap);
     }
   }
 
@@ -198,4 +206,129 @@ function emitTypeAlias(lines: string[], type: TypeAlias, opts: GeneratorOptions)
   lines.push(`  return validate${name}(value).success;`);
   lines.push(`}`);
   lines.push(``);
+}
+
+function emitUtilityType(lines: string[], type: UtilityType, opts: GeneratorOptions, strict: boolean, typeMap: Map<string, ExtractedType>): void {
+  const name = type.name;
+  const exp = type.isExported ? "export " : "";
+  
+  if (type.utility === "Partial") {
+    const baseTypeName = type.typeArgs[0];
+    const baseType = typeMap.get(baseTypeName);
+    
+    if (baseType?.kind === "interface") {
+      // Generate partial validator by making all fields optional
+      const partialInterface: InterfaceType = {
+        kind: "interface",
+        name: type.name,
+        fields: baseType.fields.map(f => ({ ...f, isOptional: true })),
+        isExported: type.isExported
+      };
+      if (opts.includeComments) {
+        lines.push(`/** Validates ${name} as Partial<${baseTypeName}>. */`);
+      }
+      emitInterface(lines, partialInterface, opts, strict);
+      return;
+    }
+  } else if (type.utility === "Required") {
+    const baseTypeName = type.typeArgs[0];
+    const baseType = typeMap.get(baseTypeName);
+    
+    if (baseType?.kind === "interface") {
+      // Generate required validator by making all fields required
+      const requiredInterface: InterfaceType = {
+        kind: "interface",
+        name: type.name,
+        fields: baseType.fields.map(f => ({ ...f, isOptional: false })),
+        isExported: type.isExported
+      };
+      if (opts.includeComments) {
+        lines.push(`/** Validates ${name} as Required<${baseTypeName}>. */`);
+      }
+      emitInterface(lines, requiredInterface, opts, strict);
+      return;
+    }
+  } else if (type.utility === "Readonly") {
+    const baseTypeName = type.typeArgs[0];
+    const baseType = typeMap.get(baseTypeName);
+    
+    if (baseType?.kind === "interface") {
+      // Readonly doesn't affect runtime validation, just reuse base type structure
+      const readonlyInterface: InterfaceType = {
+        kind: "interface",
+        name: type.name,
+        fields: baseType.fields,
+        isExported: type.isExported
+      };
+      if (opts.includeComments) {
+        lines.push(`/** Validates ${name} as Readonly<${baseTypeName}>. */`);
+      }
+      emitInterface(lines, readonlyInterface, opts, strict);
+      return;
+    }
+  } else if (type.utility === "Pick" || type.utility === "Omit") {
+    const baseTypeName = type.typeArgs[0];
+    const keysArg = type.typeArgs[1];
+    const baseType = typeMap.get(baseTypeName);
+    
+    if (baseType?.kind === "interface") {
+      // Parse keys from "id" | "name" format (handle quoted strings)
+      const keys = keysArg.split("|").map(k => k.trim().replace(/^["']|["']$/g, ""));
+      
+      let fields = baseType.fields;
+      if (type.utility === "Pick") {
+        fields = fields.filter(f => keys.includes(f.name));
+      } else { // Omit
+        fields = fields.filter(f => !keys.includes(f.name));
+      }
+      
+      const filteredInterface: InterfaceType = {
+        kind: "interface",
+        name: type.name,
+        fields,
+        isExported: type.isExported
+      };
+      if (opts.includeComments) {
+        lines.push(`/** Validates ${name} as ${type.utility}<${baseTypeName}, ${keysArg}>. */`);
+      }
+      emitInterface(lines, filteredInterface, opts, strict);
+      return;
+    }
+  } else if (type.utility === "Record") {
+    const keyType = type.typeArgs[0];
+    const valueType = type.typeArgs[1];
+    
+    if (opts.includeComments) {
+      lines.push(`/** Validates ${name} as Record<${keyType}, ${valueType}>. */`);
+    }
+    lines.push(`${exp}function validate${name}(value: unknown): ValidationResult<${name}> {`);
+    lines.push(`  const errors: ValidationError[] = [];`);
+    lines.push(`  if (typeof value !== "object" || value === null || Array.isArray(value)) {`);
+    lines.push(`    errors.push({ path: "", message: "Expected object", received: value });`);
+    lines.push(`  } else {`);
+    lines.push(`    for (const key of Object.keys(value)) {`);
+    lines.push(`      const val = (value as Record<string, unknown>)[key];`);
+    emitTypeCheck(lines, "val", valueType, "${key}", false, false, strict, "      ");
+    lines.push(`    }`);
+    lines.push(`  }`);
+    lines.push(`  return errors.length ? { success: false, errors } : { success: true, data: value as ${name} };`);
+    lines.push(`}`);
+    lines.push(``);
+    if (opts.includeComments) {
+      lines.push(`/** Type guard for ${name}. */`);
+    }
+    lines.push(`${exp}function is${name}(value: unknown): value is ${name} {`);
+    lines.push(`  return validate${name}(value).success;`);
+    lines.push(`}`);
+    lines.push(``);
+    return;
+  }
+  
+  // Fallback: treat as type alias referencing the first type argument
+  emitTypeAlias(lines, {
+    kind: "type-alias",
+    name: type.name,
+    targetType: type.typeArgs[0] || "unknown",
+    isExported: type.isExported
+  }, opts);
 }

@@ -17,6 +17,7 @@ export type {
   ValidationSuccess,
   ValidationFailure,
   ValidationResult,
+  UtilityType,
 } from "./types.js";
 
 export { runCLI } from "./cli.js";
@@ -29,7 +30,7 @@ import { generateValidators as generateValidatorsImpl } from "./codegen.js";
  * Extract type definitions from one or more TypeScript source files.
  * Wraps the internal extractor with input validation.
  * @param filePaths - Array of file paths to parse
- * @returns Extracted interfaces, type aliases, and enums
+ * @returns Extracted interfaces, type aliases, enums, and utility types
  * @throws {TypeError} If filePaths is not an array
  * @throws {Error} If filePaths is empty
  */

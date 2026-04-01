@@ -1,16 +1,16 @@
 import * as ts from 'typescript';
 import * as fs from 'fs';
 import * as path from 'path';
-import type { ExtractedType, InterfaceType, TypeField, TypeAlias, EnumType, EnumMember } from './types.js';
+import type { ExtractedType, InterfaceType, TypeField, TypeAlias, EnumType, EnumMember, UtilityType } from './types.js';
 
 /**
- * Extracts type definitions (interfaces, type aliases, enums) from TypeScript source files.
+ * Extracts type definitions (interfaces, type aliases, enums, utility types) from TypeScript source files.
  * This function parses the provided file paths and converts AST nodes into a structured
  * format for further processing, such as validator generation.
  *
  * @param filePaths - An array of absolute or relative paths to TypeScript source files.
  * @returns A promise that resolves to an array of `ExtractedType` objects, representing
- *          the parsed interfaces, type aliases, and enums.
+ *          the parsed interfaces, type aliases, enums, and utility types.
  * @throws {Error} If any of the provided file paths do not exist or cannot be read.
  * @example
  * const types = await extractTypesFromFiles(["./src/models/user.ts", "./src/types/common.ts"]);
@@ -30,7 +30,8 @@ export async function extractTypesFromFiles(filePaths: readonly string[]): Promi
       if (ts.isInterfaceDeclaration(node)) {
         extractedTypes.push(extractInterface(node));
       } else if (ts.isTypeAliasDeclaration(node)) {
-        extractedTypes.push(extractTypeAlias(node));
+        const extracted = extractTypeAlias(node);
+        extractedTypes.push(extracted);
       } else if (ts.isEnumDeclaration(node)) {
         extractedTypes.push(extractEnum(node));
       }
@@ -95,11 +96,31 @@ function extractPropertySignature(node: ts.PropertySignature): TypeField {
 }
 
 /**
- * Extracts a `TypeAlias` from a TypeScript `TypeAliasDeclaration` node.
+ * Extracts a `TypeAlias` or `UtilityType` from a TypeScript `TypeAliasDeclaration` node.
+ * Detects utility types like Partial<T>, Readonly<T>, Pick<T, K>, Omit<T, K>, etc.
  * @param node - The TypeScript AST node for a type alias declaration.
- * @returns A `TypeAlias` object.
+ * @returns A `TypeAlias` or `UtilityType` object.
  */
-function extractTypeAlias(node: ts.TypeAliasDeclaration): TypeAlias {
+function extractTypeAlias(node: ts.TypeAliasDeclaration): TypeAlias | UtilityType {
+  const typeNode = node.type;
+  
+  // Check if it's a utility type reference
+  if (ts.isTypeReferenceNode(typeNode) && ts.isIdentifier(typeNode.typeName)) {
+    const utilityName = typeNode.typeName.text;
+    const utilityTypes = ['Partial', 'Readonly', 'Pick', 'Omit', 'Required', 'Record', 'Exclude', 'Extract', 'NonNullable'];
+    
+    if (utilityTypes.includes(utilityName) && typeNode.typeArguments && typeNode.typeArguments.length > 0) {
+      const typeArgs = typeNode.typeArguments.map(arg => arg.getText());
+      return {
+        kind: 'utility',
+        name: node.name.text,
+        utility: utilityName as UtilityType['utility'],
+        typeArgs,
+        isExported: isNodeExported(node),
+      };
+    }
+  }
+
   return {
     kind: 'type-alias',
     name: node.name.text,

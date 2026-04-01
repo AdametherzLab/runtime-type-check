@@ -63,11 +63,24 @@ export interface EnumType {
   readonly isExported: boolean;
 }
 
+/** Extracted utility type declaration (Partial<T>, Readonly<T>, Pick<T, K>, etc.). */
+export interface UtilityType {
+  readonly kind: 'utility';
+  /** Utility type alias name. */
+  readonly name: string;
+  /** The utility type constructor (Partial, Readonly, Pick, Omit, Required, Record). */
+  readonly utility: 'Partial' | 'Readonly' | 'Pick' | 'Omit' | 'Required' | 'Record' | 'Exclude' | 'Extract' | 'NonNullable';
+  /** Type arguments as strings (e.g., ["User"] for Partial<User> or ["User", "id" | "name"] for Pick<User, "id" | "name">). */
+  readonly typeArgs: readonly string[];
+  /** Whether the type alias is exported from its module. */
+  readonly isExported: boolean;
+}
+
 /**
  * Discriminated union representing all extractable type constructs.
  * Parsed from TypeScript source files to drive validator code generation.
  */
-export type ExtractedType = InterfaceType | TypeAlias | EnumType;
+export type ExtractedType = InterfaceType | TypeAlias | EnumType | UtilityType;
 
 /** Configuration options for validator code generation. */
 export interface GeneratorOptions {
